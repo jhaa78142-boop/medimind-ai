@@ -678,6 +678,70 @@ body {
   .has-custom-cursor { cursor: auto; }
 }
 
+/* ═══════ MOBILE PERFORMANCE (pointer: coarse / touch)  ═══════ */
+/* The #1 mobile lag cause: backdrop-filter + blur are GPU-paint killers on Adreno/Mali GPUs.
+   Strip them entirely on touch devices — replace with solid/translucent backgrounds. */
+@media (pointer: coarse) {
+  .perf-mobile [class*="backdrop-blur"],
+  .perf-mobile [class*="bg-white/80"],
+  .perf-mobile [class*="bg-white/90"],
+  .perf-mobile [class*="bg-white/95"],
+  .perf-mobile [class*="bg-white/60"],
+  .perf-mobile [class*="bg-white/50"],
+  .perf-mobile [class*="bg-white/40"],
+  .perf-mobile [class*="bg-slate-900/60"],
+  .perf-mobile [class*="bg-black/40"],
+  .perf-mobile [class*="bg-white/10"],
+  .perf-mobile [class*="bg-white/15"] {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+  .perf-mobile [class*="backdrop-blur"] {
+    background-color: rgba(255, 255, 255, 0.97) !important;
+  }
+  .perf-mobile [class*="filter blur-"],
+  .perf-mobile [class*="blur-2xl"],
+  .perf-mobile [class*="blur-xl"],
+  .perf-mobile [class*="blur-lg"],
+  .perf-mobile [class*="blur-md"],
+  .perf-mobile [class*="blur-sm"] {
+    filter: none !important;
+  }
+  .perf-mobile {
+    -webkit-font-smoothing: subpixel-antialiased;
+    font-smoothing: subpixel-antialiased;
+  }
+  .perf-mobile .will-change-transform,
+  .perf-mobile [class*="motion-"],
+  .perf-mobile .animate-marquee {
+    will-change: transform;
+    transform: translateZ(0);
+    backface-visibility: hidden;
+    perspective: 1000px;
+  }
+  .perf-mobile .animate-marquee {
+    animation-duration: 60s !important;
+  }
+  .perf-mobile [class*="shadow-["] {
+    box-shadow: none !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-marquee,
+  .animate-marquee-slow,
+  .animate-marquee-reverse {
+    animation: none !important;
+  }
+  .marquee-pause { animation-play-state: paused !important; }
+  * {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
 /* ═══════ MAGNETIC button (hover press feedback) ═══════ */
 .magnetic {
   will-change: transform;

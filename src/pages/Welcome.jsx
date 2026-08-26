@@ -1,5 +1,35 @@
 import { motion, useScroll, useTransform, useMotionValue, useSpring, useMotionTemplate, useMotionValueEvent, AnimatePresence, useAnimationControls } from "framer-motion";
-import { useRef, useEffect, useState, useMemo, useCallback } from "react";
+import { useRef, useEffect, useState, useMemo, useCallback, useSyncExternalStore } from "react";
+
+const IS_BROWSER = typeof window !== "undefined";
+const useIsTouch = () =>
+  useSyncExternalStore(
+    () => () => {},
+    () =>
+      IS_BROWSER &&
+      (window.matchMedia?.("(pointer: coarse)").matches ||
+        "ontouchstart" in window ||
+        navigator.maxTouchPoints > 0),
+    () => false
+  );
+const usePrefersReducedMotion = () =>
+  useSyncExternalStore(
+    () => () => {},
+    () => IS_BROWSER && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches,
+    () => false
+  );
+const useIsLowEnd = () => {
+  const touch = useIsTouch();
+  const reduced = usePrefersReducedMotion();
+  const [lowCpu, setLowCpu] = useState(false);
+  useEffect(() => {
+    if (!IS_BROWSER) return;
+    const mem = (navigator).deviceMemory;
+    const cores = navigator.hardwareConcurrency || 4;
+    setLowCpu((mem && mem < 4) || cores < 6);
+  }, []);
+  return touch || reduced || lowCpu;
+};
 import {
   ArrowRight, MessageCircle, ScanLine, HeartPulse, ShieldCheck,
   Stethoscope, Sparkles, Activity, Play, Lock, Fingerprint, Star, Zap, Brain,
@@ -695,14 +725,25 @@ const navLinks = [
 
 function useCountUp(target, trigger, duration = 2000) {
   const [value, setValue] = useState("0");
+  const reduced = usePrefersReducedMotion();
   useEffect(() => {
     if (!trigger) return;
+    if (reduced) {
+      setValue(String(target));
+      return;
+    }
     const start = performance.now();
     const numericTarget = parseFloat(String(target).replace(/[^0-9.]/g, "")) || 0;
     let raf;
+    let last = 0;
     const tick = (now) => {
       const t = Math.min(1, (now - start) / duration);
-      const eased = 1 - Math.pow(1 - t, 3); // easeOutCubic
+      if (t - last < 0.04 && t < 1) {
+        raf = requestAnimationFrame(tick);
+        return;
+      }
+      last = t;
+      const eased = 1 - Math.pow(1 - t, 3);
       const current = numericTarget * eased;
       let formatted;
       if (numericTarget >= 1000) formatted = current.toLocaleString("en-US", { maximumFractionDigits: 0 });
@@ -717,23 +758,8 @@ function useCountUp(target, trigger, duration = 2000) {
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [target, trigger, duration]);
+  }, [target, trigger, duration, reduced]);
   return value;
-}
-
-function useMousePosition() {
-  const [position, setPosition] = useState({ x: 0, y: 0 });
-  
-  useEffect(() => {
-    const updatePosition = (e) => {
-      setPosition({ x: e.clientX, y: e.clientY });
-    };
-    
-    window.addEventListener('mousemove', updatePosition);
-    return () => window.removeEventListener('mousemove', updatePosition);
-  }, []);
-  
-  return position;
 }
 
 function useInView(ref, options = {}) {
@@ -760,19 +786,21 @@ function useInView(ref, options = {}) {
 // 3D Tilt Card Effect
 function Tilt3D({ children, className = "", intensity = 15 }) {
   const ref = useRef(null);
+  const lowEnd = useIsLowEnd();
   const x = useMotionValue(0);
   const y = useMotionValue(0);
   
   const rotateX = useSpring(useTransform(y, [-0.5, 0.5], [intensity, -intensity]), { 
-    stiffness: 260, 
-    damping: 20 
+    stiffness: lowEnd ? 500 : 260, 
+    damping: lowEnd ? 60 : 20 
   });
   const rotateY = useSpring(useTransform(x, [-0.5, 0.5], [-intensity, intensity]), { 
-    stiffness: 260, 
-    damping: 20 
+    stiffness: lowEnd ? 500 : 260, 
+    damping: lowEnd ? 60 : 20 
   });
   
   const handleMove = (e) => {
+    if (lowEnd) return;
     const rect = ref.current?.getBoundingClientRect();
     if (!rect) return;
     x.set((e.clientX - rect.left) / rect.width - 0.5);
@@ -783,6 +811,14 @@ function Tilt3D({ children, className = "", intensity = 15 }) {
     x.set(0); 
     y.set(0); 
   };
+
+  if (lowEnd) {
+    return (
+      <div ref={ref} className={className} style={{ willChange: "transform", transform: "translateZ(0)" }}>
+        {children}
+      </div>
+    );
+  }
   
   return (
     <motion.div 
@@ -792,7 +828,9 @@ function Tilt3D({ children, className = "", intensity = 15 }) {
       style={{ 
         rotateX, 
         rotateY, 
-        transformStyle: "preserve-3d" 
+        transformStyle: "preserve-3d",
+        willChange: "transform",
+        transform: "translateZ(0)",
       }} 
       className={className}
     >
@@ -804,13 +842,15 @@ function Tilt3D({ children, className = "", intensity = 15 }) {
 // Magnetic Button Effect
 function Magnetic({ children, strength = 20, className = "" }) {
   const ref = useRef(null);
+  const lowEnd = useIsLowEnd();
   const x = useMotionValue(0);
   const y = useMotionValue(0);
   
-  const sx = useSpring(x, { stiffness: 300, damping: 20 });
-  const sy = useSpring(y, { stiffness: 300, damping: 20 });
+  const sx = useSpring(x, { stiffness: lowEnd ? 900 : 300, damping: lowEnd ? 80 : 20 });
+  const sy = useSpring(y, { stiffness: lowEnd ? 900 : 300, damping: lowEnd ? 80 : 20 });
   
   const handleMove = (e) => {
+    if (lowEnd) return;
     const r = ref.current?.getBoundingClientRect();
     if (!r) return;
     const mx = (e.clientX - (r.left + r.width / 2)) * (strength / (r.width / 2));
@@ -823,11 +863,19 @@ function Magnetic({ children, strength = 20, className = "" }) {
     x.set(0); 
     y.set(0); 
   };
+
+  if (lowEnd) {
+    return (
+      <div ref={ref} className={`inline-block will-change-transform ${className}`} style={{ transform: "translateZ(0)" }}>
+        {children}
+      </div>
+    );
+  }
   
   return (
     <motion.div 
       ref={ref} 
-      style={{ x: sx, y: sy }} 
+      style={{ x: sx, y: sy, willChange: "transform", transform: "translateZ(0)" }} 
       onMouseMove={handleMove} 
       onMouseLeave={handleLeave}
       className={`inline-block ${className}`}
@@ -840,9 +888,11 @@ function Magnetic({ children, strength = 20, className = "" }) {
 // Card Spotlight Effect
 function CardSpotlight({ children, className = "" }) {
   const ref = useRef(null);
+  const lowEnd = useIsLowEnd();
   const [pos, setPos] = useState({ x: 50, y: 50, active: false });
   
   const onMove = (e) => {
+    if (lowEnd) return;
     const r = ref.current?.getBoundingClientRect();
     if (!r) return;
     setPos({ 
@@ -856,17 +906,20 @@ function CardSpotlight({ children, className = "" }) {
     <div 
       ref={ref}
       onMouseMove={onMove} 
-      onMouseEnter={() => setPos((p) => ({ ...p, active: true }))}
-      onMouseLeave={() => setPos((p) => ({ ...p, active: false }))}
-      className={`relative group overflow-hidden ${className}`}
+      onMouseEnter={() => !lowEnd && setPos((p) => ({ ...p, active: true }))}
+      onMouseLeave={() => !lowEnd && setPos((p) => ({ ...p, active: false }))}
+      className={`relative group overflow-hidden will-change-transform ${className}`}
+      style={{ transform: "translateZ(0)" }}
     >
-      <div 
-        className="pointer-events-none absolute inset-0 z-10 transition-opacity duration-500"
-        style={{
-          opacity: pos.active ? 1 : 0,
-          background: `radial-gradient(600px circle at ${pos.x}% ${pos.y}%, rgba(14,165,165,0.15), rgba(124,58,237,0.08) 40%, transparent 70%)`,
-        }} 
-      />
+      {!lowEnd && (
+        <div 
+          className="pointer-events-none absolute inset-0 z-10 transition-opacity duration-500"
+          style={{
+            opacity: pos.active ? 1 : 0,
+            background: `radial-gradient(600px circle at ${pos.x}% ${pos.y}%, rgba(14,165,165,0.15), rgba(124,58,237,0.08) 40%, transparent 70%)`,
+          }} 
+        />
+      )}
       {children}
     </div>
   );
@@ -874,15 +927,20 @@ function CardSpotlight({ children, className = "" }) {
 
 // Floating Particles
 function FloatingParticles({ count = 20 }) {
-  const particles = Array.from({ length: count }, (_, i) => ({
-    id: i,
-    x: Math.random() * 100,
-    y: Math.random() * 100,
-    size: Math.random() * 4 + 2,
-    duration: Math.random() * 20 + 10,
-    delay: Math.random() * 5,
-  }));
+  const lowEnd = useIsLowEnd();
+  const actualCount = lowEnd ? 0 : count;
+  const particles = useMemo(() =>
+    Array.from({ length: actualCount }, (_, i) => ({
+      id: i,
+      x: Math.random() * 100,
+      y: Math.random() * 100,
+      size: Math.random() * 4 + 2,
+      duration: Math.random() * 20 + 30,
+      delay: Math.random() * 10,
+    })), [actualCount]);
   
+  if (lowEnd) return null;
+
   return (
     <div className="absolute inset-0 overflow-hidden pointer-events-none">
       {particles.map((p) => (
@@ -894,11 +952,12 @@ function FloatingParticles({ count = 20 }) {
             top: `${p.y}%`,
             width: p.size,
             height: p.size,
+            willChange: "transform, opacity",
+            transform: "translateZ(0)",
           }}
           animate={{
-            y: [0, -30, 0],
-            x: [0, Math.random() * 20 - 10, 0],
-            opacity: [0.3, 0.7, 0.3],
+            y: [0, -20, 0],
+            opacity: [0.3, 0.6, 0.3],
           }}
           transition={{
             duration: p.duration,
@@ -914,6 +973,7 @@ function FloatingParticles({ count = 20 }) {
 
 // Liquid Mesh Background
 function LiquidMesh() {
+  const lowEnd = useIsLowEnd();
   return (
     <div className="absolute inset-0 overflow-hidden pointer-events-none opacity-60">
       <div className="absolute -top-1/2 -left-1/4 w-full h-full">
@@ -922,14 +982,16 @@ function LiquidMesh() {
           style={{
             background: "radial-gradient(circle, rgba(14,165,165,0.4) 0%, rgba(34,211,238,0.2) 40%, transparent 70%)",
             filter: "blur(80px)",
+            willChange: "transform",
+            transform: "translateZ(0)",
           }}
-          animate={{
-            scale: [1, 1.2, 1],
-            x: [0, 50, 0],
-            y: [0, -30, 0],
+          animate={lowEnd ? {} : {
+            scale: [1, 1.08, 1],
+            x: [0, 30, 0],
+            y: [0, -20, 0],
           }}
           transition={{
-            duration: 20,
+            duration: lowEnd ? 0 : 40,
             repeat: Infinity,
             ease: "easeInOut",
           }}
@@ -941,14 +1003,16 @@ function LiquidMesh() {
           style={{
             background: "radial-gradient(circle, rgba(59,91,255,0.4) 0%, rgba(124,58,237,0.2) 40%, transparent 70%)",
             filter: "blur(80px)",
+            willChange: "transform",
+            transform: "translateZ(0)",
           }}
-          animate={{
-            scale: [1, 1.3, 1],
-            x: [0, -50, 0],
-            y: [0, 30, 0],
+          animate={lowEnd ? {} : {
+            scale: [1, 1.1, 1],
+            x: [0, -30, 0],
+            y: [0, 20, 0],
           }}
           transition={{
-            duration: 25,
+            duration: lowEnd ? 0 : 50,
             repeat: Infinity,
             ease: "easeInOut",
           }}
@@ -1089,6 +1153,8 @@ function FAQItem({ faq, index }) {
 export default function Welcome() {
   const heroRef = useRef(null);
   const statsRef = useRef(null);
+  const lowEnd = useIsLowEnd();
+  const reduced = usePrefersReducedMotion();
   
   const [scrolled, setScrolled] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -1104,58 +1170,73 @@ export default function Welcome() {
     offset: ["start start", "end start"] 
   });
   
-  const heroY = useTransform(heroScroll, [0, 1], [0, 200]);
+  const heroY = useTransform(heroScroll, [0, 1], [0, lowEnd ? 60 : 200]);
   const heroOpacity = useTransform(heroScroll, [0, 0.5], [1, 0]);
-  const heroScale = useTransform(heroScroll, [0, 1], [1, 1.1]);
+  const heroScale = useTransform(heroScroll, [0, 1], [1, lowEnd ? 1.02 : 1.1]);
   
   const { scrollYProgress } = useScroll();
-  const progressScaleX = useSpring(scrollYProgress, { 
-    stiffness: 300, 
-    damping: 40 
-  });
+  const progressScaleX = lowEnd
+    ? scrollYProgress
+    : useSpring(scrollYProgress, { stiffness: 300, damping: 40 });
   
   useEffect(() => {
+    let raf = 0;
+    let pending = null;
     const handleScroll = () => {
-      setScrolled(window.scrollY > 24);
-      setShowBackTop(window.scrollY > 900);
+      const y = window.scrollY;
+      pending = { scrolled: y > 24, backTop: y > 900 };
+      if (!raf) raf = requestAnimationFrame(() => {
+        if (pending) {
+          setScrolled((prev) => (prev === pending.scrolled ? prev : pending.scrolled));
+          setShowBackTop((prev) => (prev === pending.backTop ? prev : pending.backTop));
+        }
+        pending = null;
+        raf = 0;
+      });
     };
     
     window.addEventListener('scroll', handleScroll, { passive: true });
-    return () => window.removeEventListener('scroll', handleScroll);
+    return () => {
+      window.removeEventListener('scroll', handleScroll);
+      if (raf) cancelAnimationFrame(raf);
+    };
   }, []);
   
   useEffect(() => {
     if (!statsRef.current) return;
     const obs = new IntersectionObserver(
       ([entry]) => { if (entry.isIntersecting) setStatsVisible(true); },
-      { threshold: 0.3 }
+      { threshold: 0.2 }
     );
     obs.observe(statsRef.current);
     return () => obs.disconnect();
   }, []);
   
   useEffect(() => {
+    if (reduced) return;
     const id = setInterval(() => {
       setActiveTestimonial((p) => (p + 1) % testimonials.length);
-    }, 7000);
+    }, 9000);
     return () => clearInterval(id);
-  }, []);
+  }, [reduced]);
   
   const scrollTop = useCallback(() => {
-    window.scrollTo({ top: 0, behavior: "smooth" });
-  }, []);
+    window.scrollTo({ top: 0, behavior: reduced ? "auto" : "smooth" });
+  }, [reduced]);
   
   return (
-    <div className="bg-white text-slate-900 selection-highlight overflow-x-hidden relative">
+    <div className={`bg-white text-slate-900 selection-highlight overflow-x-hidden relative will-change-transform ${lowEnd ? "perf-mobile" : ""}`} style={{ transform: "translateZ(0)" }}>
       
-      {/* Film Grain */}
-      <div className="film-grain" aria-hidden="true" />
+      {/* Film Grain (hidden on touch already via CSS, but skip render on low-end) */}
+      {!lowEnd && <div className="film-grain" aria-hidden="true" />}
       
       {/* Scroll Progress */}
-      <motion.div 
-        className="scroll-progress" 
-        style={{ scaleX: progressScaleX }} 
-      />
+      {!lowEnd && (
+        <motion.div 
+          className="scroll-progress" 
+          style={{ scaleX: progressScaleX }} 
+        />
+      )}
       
       {/* Back to Top */}
       <AnimatePresence>
@@ -1164,7 +1245,7 @@ export default function Welcome() {
             initial={{ opacity: 0, y: 36, scale: 0.9 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 32, scale: 0.9 }}
-            transition={{ duration: 0.4, ease: easeOutQuint }}
+            transition={{ duration: lowEnd ? 0.15 : 0.4, ease: lowEnd ? "linear" : easeOutQuint }}
             onClick={scrollTop}
             aria-label="Back to top"
             className="scroll-top-btn group"
@@ -1189,7 +1270,7 @@ export default function Welcome() {
       <CommandPalette open={cmdOpen} onClose={() => setCmdOpen(false)} />
       
       {/* Vitals Ticker */}
-      <VitalsTicker tone="light" />
+      {!lowEnd && <VitalsTicker tone="light" />}
       
       {/* Sticky Navigation */}
       <motion.nav
@@ -1362,7 +1443,7 @@ export default function Welcome() {
             
             {/* Left: Text Content */}
             <motion.div
-              style={{ y: heroY, opacity: heroOpacity }}
+              style={{ y: heroY, opacity: heroOpacity, willChange: "transform, opacity", transform: "translateZ(0)", backfaceVisibility: "hidden" }}
               className="text-center lg:text-left"
             >
               {/* Badge */}
@@ -1479,7 +1560,7 @@ export default function Welcome() {
             
             {/* Right: 3D Hero Visual */}
             <motion.div
-              style={{ y: heroY, scale: heroScale }}
+              style={{ y: heroY, scale: heroScale, willChange: "transform", transform: "translate3d(0,0,0)", backfaceVisibility: "hidden" }}
               className="relative lg:block"
             >
               <Tilt3D intensity={12} className="relative">
@@ -2488,10 +2569,10 @@ export default function Welcome() {
             <p className="text-sm text-slate-500 font-medium mb-6">
               Trusted by healthcare organizations worldwide
             </p>
-            <div className="relative overflow-hidden">
+            <div className="relative overflow-hidden will-change-transform" style={{ transform: "translateZ(0)" }}>
               <div className="absolute inset-y-0 left-0 w-24 bg-gradient-to-r from-white to-transparent z-10 pointer-events-none" />
               <div className="absolute inset-y-0 right-0 w-24 bg-gradient-to-l from-white to-transparent z-10 pointer-events-none" />
-              <div className="animate-marquee marquee-pause flex items-center gap-16 w-max whitespace-nowrap opacity-40 grayscale py-2">
+              <div className="animate-marquee marquee-pause flex items-center gap-16 w-max whitespace-nowrap opacity-40 grayscale py-2" style={{ willChange: "transform", transform: "translate3d(0,0,0)", backfaceVisibility: "hidden" }}>
                 {[...["APOLLO", "FORTIS", "MAX", "MANIPAL", "MEDANTA"], ...["APOLLO", "FORTIS", "MAX", "MANIPAL", "MEDANTA"]].map((partner, i) => (
                   <div
                     key={i}
